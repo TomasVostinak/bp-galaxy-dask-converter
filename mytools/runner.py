@@ -2,6 +2,7 @@ import argparse
 import inspect
 import json
 import s3fs
+from typing import get_origin, List
 import xarray as xr
 
 import operations
@@ -34,6 +35,7 @@ def main():
                 raise ValueError(f"Missing required argument: --{param_name}")
 
         raw_val = cli_kwargs[param_name]
+        origin = get_origin(param.annotation)
 
         if param.annotation == xr.Dataset or param_name in ["ds", "ds1", "ds2"]:
             with open(raw_val, "r") as f:
@@ -50,6 +52,28 @@ def main():
 
             in_store = s3fs.S3Map(root=last_s3_path, s3=fs, check=False)
             call_kwargs[param_name] = xr.open_zarr(in_store, consolidated=True)
+        elif origin in (list, List) or param_name == "datasets":
+            manifest_paths = [p.strip() for p in raw_val.replace(",", " ").split() if p.strip()]
+            loaded_datasets = []
+
+            for m_path in manifest_paths:
+                with open(m_path, "r") as f:
+                    manifest = json.load(f)
+
+                if s3_conf is None:
+                    s3_conf = manifest["s3"]
+                if last_s3_path is None:
+                    last_s3_path = manifest["s3_path"]
+
+                fs = s3fs.S3FileSystem(
+                    key=manifest["s3"]["access_key"],
+                    secret=manifest["s3"]["secret_key"],
+                    client_kwargs={"endpoint_url": manifest["s3"]["endpoint_url"]},
+                )
+                in_store = s3fs.S3Map(root=manifest["s3_path"], s3=fs, check=False)
+                loaded_datasets.append(xr.open_zarr(in_store, consolidated=True))
+
+            call_kwargs[param_name] = loaded_datasets
         else:
             try:
                 if "." in raw_val:
@@ -64,7 +88,7 @@ def main():
                 else:
                     call_kwargs[param_name] = raw_val
 
-    print(f"Running operation '{args.operation}'...")
+    print(f"Running operation '{args.operation}' with arguments: {list(call_kwargs.keys())}...")
     out_ds = func(**call_kwargs)
 
     if not s3_conf or not last_s3_path:
