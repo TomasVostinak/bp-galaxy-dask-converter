@@ -47,14 +47,14 @@ spec:
             runAsNonRoot: true
             runAsUser: 999
             runAsGroup: 999
+            fsGroup: 999
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
           command:
             - sh
             - -c
-            - |
-              # Pokud soubor existuje, vynutíme práva 600
-              if [ -f /var/lib/rabbitmq/.erlang.cookie ]; then
-                chmod 600 /var/lib/rabbitmq/.erlang.cookie
-              fi
+            - rm -f /var/lib/rabbitmq/.erlang.cookie
           volumeMounts:
             - name: data
               mountPath: /var/lib/rabbitmq
@@ -78,8 +78,6 @@ spec:
                 secretKeyRef:
                   name: galaxy-rabbitmq-auth
                   key: password
-            - name: RABBITMQ_DEFAULT_VHOST
-              value: galaxy
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
