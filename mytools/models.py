@@ -1,5 +1,6 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any, Dict
 import s3fs
 import xarray as xr
 
@@ -9,14 +10,15 @@ from serialization import serializable
 @dataclass
 class RemoteDataset:
     s3_path: str
-    s3: dict
+    s3: Dict[str, Any]
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_dict(cls, values):
+    def from_dict(cls, values: dict):
         if "manifest" in values:
-            with open(values["manifest"]) as f:
+            with open(values["manifest"], "r", encoding="utf-8") as f:
                 values = json.load(f)
-        return cls(s3_path=values["s3_path"], s3=values["s3"])
+        return cls(s3_path=values["s3_path"], s3=values["s3"], metadata=values.get("metadata", {}))
 
     def _store(self):
         fs = s3fs.S3FileSystem(
@@ -34,4 +36,4 @@ class RemoteDataset:
 
     def derive(self, suffix: str) -> "RemoteDataset":
         base = self.s3_path.removesuffix(".zarr")
-        return RemoteDataset(s3_path=f"{base}_{suffix}.zarr", s3=self.s3)
+        return RemoteDataset(s3_path=f"{base}_{suffix}.zarr", s3=self.s3, metadata=self.metadata.copy())
