@@ -1,0 +1,37 @@
+import json
+from dataclasses import dataclass
+import s3fs
+import xarray as xr
+
+from serialization import serializable
+
+@serializable
+@dataclass
+class RemoteDataset:
+    s3_path: str
+    s3: dict
+
+    @classmethod
+    def from_dict(cls, values):
+        if "manifest" in values:
+            with open(values["manifest"]) as f:
+                values = json.load(f)
+        return cls(s3_path=values["s3_path"], s3=values["s3"])
+
+    def _store(self):
+        fs = s3fs.S3FileSystem(
+            key=self.s3["access_key"],
+            secret=self.s3["secret_key"],
+            client_kwargs={"endpoint_url": self.s3["endpoint_url"]},
+        )
+        return s3fs.S3Map(root=self.s3_path, s3=fs, check=False)
+
+    def open(self) -> xr.Dataset:
+        return xr.open_zarr(self._store(), consolidated=True)
+
+    def save(self, ds: xr.Dataset) -> None:
+        ds.to_zarr(self._store(), mode="w", consolidated=True)
+
+    def derive(self, suffix: str) -> "RemoteDataset":
+        base = self.s3_path.removesuffix(".zarr")
+        return RemoteDataset(s3_path=f"{base}_{suffix}.zarr", s3=self.s3)
