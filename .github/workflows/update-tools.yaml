@@ -52,11 +52,14 @@ jobs:
 
       - name: Update local_tool_conf.xml
         run: |
-          if kubectl get configmap galaxy-local-tools -n "$NAMESPACE" >/dev/null 2>&1; then
-            kubectl create configmap galaxy-local-tools -n "$NAMESPACE" \
-              --from-file=local_tool_conf.xml=local_tool_conf.xml \
-              --dry-run=client -o yaml | kubectl apply -f -
+          CM="$(kubectl get configmap -n "$NAMESPACE" -o json \
+                | jq -r '.items[] | select(.data | has("local_tool_conf.xml")) | .metadata.name' | head -n1)"
+          if [ -z "$CM" ]; then
+            echo "ConfigMap with key local_tool_conf.xml not found"; exit 1
           fi
+          echo "Updating ConfigMap $CM"
+          kubectl patch configmap "$CM" -n "$NAMESPACE" --type merge \
+            -p "$(python3 -c 'import json; print(json.dumps({"data": {"local_tool_conf.xml": open("local_tool_conf.xml").read()}}))')"
 
       - name: Copy mytools to shared volume
         run: |
