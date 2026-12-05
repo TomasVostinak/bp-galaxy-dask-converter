@@ -1,13 +1,14 @@
 import inspect
+import json
 import os
-from typing import get_origin, List
+from pathlib import Path
+from typing import Dict, List, get_args, get_origin
 import xml.etree.ElementTree as ET
 from xml.dom import minidom
 import xarray as xr
-from pathlib import Path
 
-import operations
 from meta import REGISTERED_OPERATIONS
+import operations
 
 OUTPUT_TOOLS_DIR = "mytools"
 LOCAL_TOOL_CONF = "local_tool_conf.xml"
@@ -21,18 +22,76 @@ def map_type_to_galaxy(param_name, param):
 
     if annotation == xr.Dataset:
         attrs.update({"type": "data", "format": "json"})
-    elif origin is list or origin is List:
+
+    elif origin in (list, List):
         attrs.update({"type": "data", "format": "json", "multiple": "true"})
+    elif origin in (dict, Dict) or annotation in (dict, Dict):
+        default_val = json.dumps(default) if default else "{}"
+        attrs.update({"type": "text", "area": "true", "value": default_val, "help": "Zadejte konfiguraci ve formátu JSON"})
+
     elif annotation == float:
-        attrs.update({"type": "float", "value": str(default or 0.0)})
+        attrs.update({"type": "float", "value": str(default if default is not None else 0.0)})
     elif annotation == int:
-        attrs.update({"type": "integer", "value": str(default or 0)})
+        attrs.update({"type": "integer", "value": str(default if default is not None else 0)})
     elif annotation == bool:
         attrs.update({"type": "boolean", "checked": "true" if default else "false"})
     else:
-        attrs.update({"type": "text", "value": str(default or "")})
+        attrs.update({"type": "text", "value": str(default if default is not None else "")})
 
     return ET.Element("param", attrs)
+
+def build_configfile_content(func_name, sig):
+    header_cheetah = []
+    params_json_lines = []
+
+    for p_name, param in sig.parameters.items():
+        origin = get_origin(param.annotation)
+
+        if param.annotation == xr.Dataset:
+            params_json_lines.append(
+                f'        "{p_name}": {{"__type__": "RemoteDataset", "manifest": "${p_name}"}}'
+            )
+
+        elif origin in (list, List):
+            header_cheetah.extend(
+                [
+                    f"#set $items_{p_name} = []",
+                    f"#for $x in ${p_name}",
+                    f"    #silent $items_{p_name}.append('{{\"__type__\": \"RemoteDataset\", \"manifest\": \"' + str($x) + '\"}}')",
+                    "#end for",
+                ]
+            )
+            params_json_lines.append(
+                f'        "{p_name}": [\n            #echo ", ".join($items_{p_name})#\n        ]'
+            )
+
+        elif origin in (dict, Dict) or param.annotation in (dict, Dict):
+            params_json_lines.append(f'        "{p_name}": ${p_name}')
+        elif param.annotation in (int, float):
+            params_json_lines.append(f'        "{p_name}": ${p_name}')
+        elif param.annotation == bool:
+            params_json_lines.append(f'        "{p_name}": #echo str(${p_name}).lower()#')
+        else:
+            params_json_lines.append(f'        "{p_name}": "${p_name}"')
+
+    params_body = ",\n".join(params_json_lines)
+
+    prefix = "\n".join(header_cheetah)
+    if prefix:
+        prefix += "\n"
+
+    config_template = (
+        prefix
+        + "{\n"
+        + f'    "operation": "{func_name}",\n'
+        + '    "params": {\n'
+        + f"{params_body}\n"
+        + "    },\n"
+        + '    "output_json": "$output"\n'
+        + "}"
+    )
+
+    return config_template
 
 def generate_tool_xml(op_info):
     func_name = op_info["name"]
@@ -45,33 +104,23 @@ def generate_tool_xml(op_info):
     # subtag <description>
     ET.SubElement(tool, "description").text = desc
 
-    # preparing for <command> tag
-    cmd_lines = [f"python '$__tool_directory__/runner.py' {func_name}"]
-
     # subtag <inputs>
     inputs_elem = ET.SubElement(tool, "inputs")
-    
+
     for p_name, param in sig.parameters.items():
         # append parameter <param> to inputs
         inputs_elem.append(map_type_to_galaxy(p_name, param))
-        
-        # add to command line argument
-        origin = get_origin(param.annotation)
-        if origin is list or origin is List:
-            # list of datasets is handled differently
-            cmd_lines.append(f'--{p_name} \'#echo " ".join([str($x) for $x in ${p_name}])#\'')
-        else:
-            cmd_lines.append(f"--{p_name} '${p_name}'")
 
-    cmd_lines.append("--output-json '$output'")
+    # subtag <configfiles> with one <configfile>
+    configfiles_elem = ET.SubElement(tool, "configfiles")
+    configfile_elem = ET.SubElement(configfiles_elem, "configfile", name="params_json")
 
     # subtag <outputs> and <data>
     outputs_elem = ET.SubElement(tool, "outputs")
-    ET.SubElement(outputs_elem, "data", name="output", format="json", label=f"{func_name} on $input_json.name" if "input_json" in sig.parameters else f"{func_name} output")
+    ET.SubElement(outputs_elem, "data", name="output", format="json", label="${tool.name} on ${on_string}")
 
     # subtag <command>
     command_elem = ET.SubElement(tool, "command", detect_errors="exit_code")
-    cmd_text = "\n" + " ".join(cmd_lines) + "\n"
 
     # subtag <help>
     help_elem = ET.SubElement(tool, "help")
@@ -81,10 +130,17 @@ def generate_tool_xml(op_info):
     raw_xml = ET.tostring(tool, encoding="utf-8")
     parsed = minidom.parseString(raw_xml)
 
+    # add CDATA section for configfile
+    cfg_node = parsed.getElementsByTagName("configfile")[0]
+    config_text = build_configfile_content(func_name, sig)
+    cdata_cfg = parsed.createCDATASection("\n" + config_text + "\n")
+    cfg_node.appendChild(cdata_cfg)
+
     # add CDATA section for command
     cmd_node = parsed.getElementsByTagName("command")[0]
-    cdata = parsed.createCDATASection(cmd_text)
-    cmd_node.appendChild(cdata)
+    cmd_text = "\npython '$__tool_directory__/runner.py' '$params_json'\n"
+    cdata_cmd = parsed.createCDATASection(cmd_text)
+    cmd_node.appendChild(cdata_cmd)
 
     return parsed.toprettyxml(indent="    ")
 
@@ -102,7 +158,7 @@ def generate_local_tool_conf(registered_ops):
     return minidom.parseString(raw_xml).toprettyxml(indent="    ")
 
 def main():
-    output_dir = Path("mytools")
+    output_dir = Path(OUTPUT_TOOLS_DIR)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"Found {len(REGISTERED_OPERATIONS)} operations to export to Galaxy XML.")

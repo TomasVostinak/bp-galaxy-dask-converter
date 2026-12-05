@@ -1,0 +1,10 @@
+
+{
+  "__type__": "RemoteDataset",
+  "s3": {
+    "endpoint_url": "https://X.X.X.cesnet.cz",
+    "access_key": "XXXXXXXXXXXXXXXX",
+    "secret_key": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+  },
+  "s3_path": "path/to/dataset.zarr"
+}

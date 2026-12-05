@@ -1,6 +1,8 @@
-*.zarr
 .venv
-*.xml
 __pycache__
+
+*.zarr
+*.xml
+*.json
+
 kuba-cluster.yaml
-dataset.json
