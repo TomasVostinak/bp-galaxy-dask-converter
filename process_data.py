@@ -10,7 +10,7 @@ temp = ds["temperature"]
 print("Original Data:")
 print(temp.compute())
 
-tr_ds = xr.open_zarr("input_transformed_2.0.zarr", chunks={"time": 100})
+tr_ds = xr.open_zarr("input_concatenate.zarr", chunks={"time": 100})
 
 temp_tr = tr_ds["temperature"]
 

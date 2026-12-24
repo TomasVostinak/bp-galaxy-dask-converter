@@ -27,20 +27,26 @@ def open_datasets(value, opened):
         return {k: open_datasets(v, opened) for k, v in value.items()}
     return value
 
-def save_datasets(value, source, suffix):
+def save_datasets(value, source, suffix, job_id=None, custom_path=None):
     if isinstance(value, xr.Dataset):
-        if source is None:
-            raise RuntimeError("No input dataset, cannot determine where to save the output")
-        target = source.derive(suffix)
+        if source is None and not custom_path:
+            raise RuntimeError("No input dataset or custom path provided, cannot determine where to save.")
+
+        if custom_path:
+            target_path = custom_path if custom_path.endswith(".zarr") else f"{custom_path}.zarr"
+            target = RemoteDataset(s3_path=target_path, s3=source.s3 if source else {})
+        else:
+            unique_suffix = f"{suffix}_{job_id}" if job_id else suffix
+            target = source.derive(unique_suffix)
         target.save(value)
         print(f"Output saved to S3: {target.s3_path}")
         return target
     if isinstance(value, list):
-        return [save_datasets(v, source, f"{suffix}_{i}") for i, v in enumerate(value)]
+        return [save_datasets(v, source, f"{suffix}_{i}", job_id, custom_path) for i, v in enumerate(value)]
     if isinstance(value, tuple):
-        return tuple(save_datasets(v, source, f"{suffix}_{i}") for i, v in enumerate(value))
+        return tuple(save_datasets(v, source, f"{suffix}_{i}", job_id, custom_path) for i, v in enumerate(value))
     if isinstance(value, dict):
-        return {k: save_datasets(v, source, f"{suffix}_{k}") for k, v in value.items()}
+        return {k: save_datasets(v, source, f"{suffix}_{k}", job_id, custom_path) for k, v in value.items()}
     return value
 
 def run(config):
@@ -48,6 +54,8 @@ def run(config):
     if not name or name not in REGISTERED_OPERATIONS:
         raise ValueError(f"Unknown or missing operation: '{name}'")
     operation = REGISTERED_OPERATIONS[name]
+    job_id = config.get("job_id")
+    custom_target_path = config.get("target_s3_path")
 
     opened = []
     raw_params = deserialize(config.get("params", {}))
@@ -55,11 +63,13 @@ def run(config):
 
     operation["signature"].bind(**kwargs)
 
-    print(f"Running operation '{name}' with arguments: {list(kwargs)}...")
+    print(f"Running operation '{name}' (Job ID: {job_id}) with arguments: {list(kwargs)}...")
     result = operation["func"](**kwargs)
 
     source = opened[0] if opened else None
-    return serialize(save_datasets(result, source, name))
+    
+    saved_result = save_datasets(result, source, name, job_id=job_id, custom_path=custom_target_path)
+    return serialize(saved_result)
 
 def main():
     if len(sys.argv) != 2:

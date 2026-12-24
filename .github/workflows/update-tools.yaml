@@ -27,7 +27,14 @@ concurrency:
 jobs:
   sync-tools:
     runs-on: ubuntu-latest
+
+    # Pokud bylo workflow spuštěno událostí 'push' nebo ručně ('workflow_dispatch'),
+    # chceme, aby úloha VŽDY běžela (github.event_name != 'workflow_run' je true).
+    # Nebo pokud bylo workflow spuštěno automaticky po dokončení 'Deploy Galaxy Infrastructure',
+    # chceme pokračovat POUZE tehdy, pokud byl deploy ÚSPĚŠNÝ (conclusion == 'success').
+    # Pokud deploy selhal, nemá smysl nahrávat tooly.
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-kubectl@v4
@@ -41,7 +48,7 @@ jobs:
         run: pip install --quiet xarray s3fs
 
       - name: Generate Tool XMLs and local_tool_conf.xml
-        run: python mytools/xml_generator.py
+        run: python mytools/xml_generator.py --module operations
 
       - name: Kubeconfig from secrets
         run: |
@@ -49,6 +56,17 @@ jobs:
           printf '%s' "${KUBE_CONFIG_B64}" | base64 -d > "${KUBECONFIG}"
         env:
           KUBE_CONFIG_B64: ${{ secrets.KUBECONFIG }}
+
+      - name: Verify Galaxy Web is deployed and ready
+        run: |
+          echo "Verifying Galaxy Web deployment status..."
+          if ! kubectl get deployment galaxy-web -n "$NAMESPACE" >/dev/null 2>&1; then
+            echo "ERROR: Deployment galaxy-web in namespace $NAMESPACE does not exist!"
+            exit 1
+          fi
+          
+          # Počkáme až 90s, zda jsou pody ready
+          kubectl rollout status deployment/galaxy-web -n "$NAMESPACE" --timeout=90s
 
       - name: Update local_tool_conf.xml
         run: |
@@ -79,7 +97,6 @@ jobs:
 
       - name: Restart Galaxy processes for XML reload
         run: |
-          echo "Restarting Galaxy deployments for reload XML definitions..."
           kubectl rollout restart deployment/galaxy-web deployment/galaxy-job-0 deployment/galaxy-workflow -n "$NAMESPACE"
           kubectl rollout status deployment/galaxy-web -n "$NAMESPACE" --timeout=300s
           echo "Tools have been successfully updated and loaded."
