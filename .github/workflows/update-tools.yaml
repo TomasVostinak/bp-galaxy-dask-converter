@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'mytools/**'
+      - 'scripts/**'
+      - 'modules/**'
       - 'local_tool_conf.xml'
       - '.github/workflows/update-tools.yaml'
   workflow_run:
@@ -89,7 +91,7 @@ jobs:
             exit 1
           fi
 
-          tar cf - mytools | kubectl exec -i -n "$NAMESPACE" "$WEB" -c galaxy-web -- \
+          tar cf - mytools scripts modules | kubectl exec -i -n "$NAMESPACE" "$WEB" -c galaxy-web -- \
             tar xf - -C /galaxy/server/database/tools
 
           echo "State of directory for tools:"

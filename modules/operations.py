@@ -1,7 +1,7 @@
 from typing import Dict, List
 import xarray as xr
 
-from meta import galaxy_op
+from scripts.meta import galaxy_op
 
 @galaxy_op(description="Multiplies the dataset by a given factor")
 def multiply(ds: xr.Dataset, factor: float = 2.0) -> xr.Dataset:

@@ -3,13 +3,17 @@ import importlib
 import inspect
 import json
 from pathlib import Path
+import sys
 from typing import Dict, List, get_origin
 import xml.etree.ElementTree as ET
 from xml.dom import minidom
 import xarray as xr
 
-from meta import REGISTERED_OPERATIONS
-import operations
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from scripts.meta import REGISTERED_OPERATIONS
 
 OUTPUT_TOOLS_DIR = "mytools"
 LOCAL_TOOL_CONF = "local_tool_conf.xml"
@@ -40,7 +44,7 @@ def map_type_to_galaxy(param_name, param):
 
     return ET.Element("param", attrs)
 
-def build_configfile_content(func_name, sig, has_output_dataset):
+def build_configfile_content(module_name, func_name, sig, has_output_dataset):
     header_cheetah = []
     params_json_lines = []
 
@@ -80,6 +84,7 @@ def build_configfile_content(func_name, sig, has_output_dataset):
     config_template = (
         prefix
         + "{\n"
+        + f'    "module": "{module_name}",\n'
         + f'    "operation": "{func_name}",\n'
         + f'    "job_id": "$__job_id__",\n'
         + f'    "target_s3_path": {target_path_cheetah},\n'
@@ -92,13 +97,14 @@ def build_configfile_content(func_name, sig, has_output_dataset):
 
     return config_template
 
-def generate_tool_xml(op_info):
+def generate_tool_xml(module_name, op_info):
     func_name = op_info["name"]
     desc = op_info["description"].strip()
     sig = op_info["signature"]
 
     # main tag <tool>
-    tool = ET.Element("tool", id=func_name, name=func_name.replace("_", " ").title(), version="1.0.0")
+    tool_id = f"{module_name}_{func_name}"
+    tool = ET.Element("tool", id=tool_id, name=func_name.replace("_", " ").title(), version="1.0.0")
 
     # subtag <description>
     ET.SubElement(tool, "description").text = desc
@@ -148,53 +154,84 @@ def generate_tool_xml(op_info):
 
     # add CDATA section for configfile
     cfg_node = parsed.getElementsByTagName("configfile")[0]
-    config_text = build_configfile_content(func_name, sig, has_output_dataset)
+    config_text = build_configfile_content(module_name, func_name, sig, has_output_dataset)
     cfg_node.appendChild(parsed.createCDATASection("\n" + config_text + "\n"))
 
     # add CDATA section for command
     cmd_node = parsed.getElementsByTagName("command")[0]
-    cmd_node.appendChild(parsed.createCDATASection("\npython '$__tool_directory__/runner.py' '$params_json'\n"))
+    cmd_node.appendChild(parsed.createCDATASection("\npython '$__tool_directory__/../scripts/runner.py' '$params_json'\n"))
 
     return parsed.toprettyxml(indent="    ")
 
-def generate_local_tool_conf(registered_ops, section_id, section_name):
+def generate_local_tool_conf(registered_ops):
     toolbox = ET.Element("toolbox", monitor="true")
-    section = ET.SubElement(toolbox, "section", id=section_id, name=section_name)
 
-    for op_name in registered_ops.keys():
-        tool_file_path = f"mytools/tool_{op_name}.xml"
-        ET.SubElement(section, "tool", file=tool_file_path)
+    for mod_name, ops in registered_ops.items():
+        section_id = mod_name.lower()
+        section_name = mod_name.replace("_", " ").title()
+        section = ET.SubElement(toolbox, "section", id=section_id, name=section_name)
+
+        for op_info in ops:
+            tool_file_path = f"mytools/tool_{mod_name}_{op_info['name']}.xml"
+            ET.SubElement(section, "tool", file=tool_file_path)
 
     raw_xml = ET.tostring(toolbox, encoding="utf-8")
     return minidom.parseString(raw_xml).toprettyxml(indent="    ")
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate Galaxy tool XMLs from registered operations.")
-    parser.add_argument("--module", default="operations", help="Name of Python module containing operations (default: 'operations')")
-    args = parser.parse_args()
+    modules_path = ROOT_DIR / "modules"
+    if not modules_path.is_dir():
+        print(f"Error: Directory '{modules_path}' does not exist.")
+        sys.exit(1)
 
-    try:
-        importlib.import_module(args.module)
-    except ModuleNotFoundError as e:
-        raise SystemExit(f"ERROR: Module '{args.module}' not found: {e}")
-
-    output_dir = Path(OUTPUT_TOOLS_DIR)
+    output_dir = ROOT_DIR / OUTPUT_TOOLS_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    section_id = args.module.lower()
-    section_name = args.module.replace("_", " ").title()
+    print("Discovering and importing modules from 'modules/'...")
 
-    print(f"Exporting {len(REGISTERED_OPERATIONS)} operations from module '{args.module}' to section '{section_name}'...")
-    for name, op_info in REGISTERED_OPERATIONS.items():
-        xml_content = generate_tool_xml(op_info)
-        file_path = output_dir / f"tool_{name}.xml"
-        file_path.write_text(xml_content, encoding="utf-8")
-        print(f" -> Generated file: {file_path}")
+    # Discover all python files in modules/ directory
+    module_files = sorted([f for f in modules_path.glob("*.py") if not f.name.startswith("__")])
 
-    conf_content = generate_local_tool_conf(REGISTERED_OPERATIONS, section_id, section_name)
-    with open(LOCAL_TOOL_CONF, "w", encoding="utf-8") as f:
-        f.write(conf_content)
-    print(f" -> Generated tool configuration file: {LOCAL_TOOL_CONF} (Section: '{section_name}')")
+    if not module_files:
+        print("Warning: No Python modules found in 'modules/'.")
+        sys.exit(0)
+
+    for mod_file in module_files:
+        mod_name = mod_file.stem
+        try:
+            importlib.import_module(f"modules.{mod_name}")
+            print(f"Loaded module: 'modules.{mod_name}'")
+        except Exception as e:
+            print(f"Failed to load module 'modules.{mod_name}': {e}")
+            sys.exit(1)
+
+    # Group registered operations by module name
+    grouped_tools = {}
+    for full_key, op_info in REGISTERED_OPERATIONS.items():
+        mod_name = op_info.get("module") or op_info["func"].__module__.split(".")[-1]
+        grouped_tools.setdefault(mod_name, []).append(op_info)
+
+    print(f"\nGenerating Galaxy tool definitions for {len(grouped_tools)} module(s)...")
+
+    # Generate XML files
+    total_tools = 0
+    for mod_name, ops in grouped_tools.items():
+        print(f"\n[Module: {mod_name}] ({len(ops)} operations):")
+        for op_info in ops:
+            xml_content = generate_tool_xml(mod_name, op_info)
+            tool_filename = f"tool_{mod_name}_{op_info['name']}.xml"
+            file_path = output_dir / tool_filename
+            file_path.write_text(xml_content, encoding="utf-8")
+            print(f"  -> Generated: {tool_filename}")
+            total_tools += 1
+
+    # Generate local_tool_conf.xml
+    conf_content = generate_local_tool_conf(grouped_tools)
+    conf_file_path = ROOT_DIR / LOCAL_TOOL_CONF
+    conf_file_path.write_text(conf_content, encoding="utf-8")
+
+    print(f"\nSuccessfully generated {total_tools} tool(s).")
+    print(f"Updated Galaxy configuration file: {LOCAL_TOOL_CONF}")
 
 if __name__ == "__main__":
     main()

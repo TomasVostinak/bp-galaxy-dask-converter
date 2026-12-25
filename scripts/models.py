@@ -4,7 +4,7 @@ from typing import Any, Dict
 import s3fs
 import xarray as xr
 
-from serialization import serializable
+from scripts.serialization import serializable
 
 @serializable
 @dataclass

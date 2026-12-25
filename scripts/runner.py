@@ -1,12 +1,18 @@
+import importlib
 import json
 import sys
 import os
 import xarray as xr
+from pathlib import Path
 
-import operations
-from meta import REGISTERED_OPERATIONS
-from models import RemoteDataset
-from serialization import deserialize, serialize
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import modules.operations
+from scripts.meta import REGISTERED_OPERATIONS
+from scripts.models import RemoteDataset
+from scripts.serialization import deserialize, serialize
 
 def open_datasets(value, opened):
     if isinstance(value, str) and os.path.isfile(value):
@@ -50,9 +56,20 @@ def save_datasets(value, source, suffix, job_id=None, custom_path=None):
     return value
 
 def run(config):
+    module_name = config.get("module", "operations")
+    full_module_name = module_name if module_name.startswith("modules.") else f"modules.{module_name}"
+
+    try:
+        importlib.import_module(full_module_name)
+    except ModuleNotFoundError as e:
+        raise ModuleNotFoundError(
+            f"Module '{full_module_name}' could not be found: {e}"
+        )
+
     name = config.get("operation")
     if not name or name not in REGISTERED_OPERATIONS:
         raise ValueError(f"Unknown or missing operation: '{name}'")
+    
     operation = REGISTERED_OPERATIONS[name]
     job_id = config.get("job_id")
     custom_target_path = config.get("target_s3_path")
@@ -63,7 +80,7 @@ def run(config):
 
     operation["signature"].bind(**kwargs)
 
-    print(f"Running operation '{name}' (Job ID: {job_id}) with arguments: {list(kwargs)}...")
+    print(f"Running operation '{name}' from module '{module_name}' (Job ID: {job_id}) with arguments: {list(kwargs)}...")
     result = operation["func"](**kwargs)
 
     source = opened[0] if opened else None
