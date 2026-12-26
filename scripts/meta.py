@@ -9,7 +9,7 @@ def galaxy_op(name=None, description=""):
         func_name = name or func.__name__
         mod_name = func.__module__.split(".")[-1]
 
-        full_name = f"{mod_name}.{func_name}"
+        full_name = f"{mod_name}_{func_name}"
 
         REGISTERED_OPERATIONS[full_name] = {
             "func": func,

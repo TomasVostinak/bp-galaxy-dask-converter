@@ -9,7 +9,6 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-import modules.operations
 from scripts.meta import REGISTERED_OPERATIONS
 from scripts.models import RemoteDataset
 from scripts.serialization import deserialize, serialize
@@ -66,11 +65,21 @@ def run(config):
             f"Module '{full_module_name}' could not be found: {e}"
         )
 
-    name = config.get("operation")
-    if not name or name not in REGISTERED_OPERATIONS:
-        raise ValueError(f"Unknown or missing operation: '{name}'")
+    raw_name = config.get("operation")
+    if not raw_name or raw_name not in REGISTERED_OPERATIONS:
+        raise ValueError(f"Unknown or missing operation: '{raw_name}'")
+
+    if raw_name.startswith(f"{module_name}_"):
+        full_op_name = raw_name
+    else:
+        full_op_name = f"{module_name}_{raw_name}"
+
+    if full_op_name not in REGISTERED_OPERATIONS:
+        raise ValueError(
+            f"Unknown operation: '{full_op_name}'."
+        )
     
-    operation = REGISTERED_OPERATIONS[name]
+    operation = REGISTERED_OPERATIONS[full_op_name]
     job_id = config.get("job_id")
     custom_target_path = config.get("target_s3_path")
 
@@ -80,12 +89,12 @@ def run(config):
 
     operation["signature"].bind(**kwargs)
 
-    print(f"Running operation '{name}' from module '{module_name}' (Job ID: {job_id}) with arguments: {list(kwargs)}...")
+    print(f"Running operation '{full_op_name}' from module '{module_name}' (Job ID: {job_id}) with arguments: {list(kwargs)}...")
     result = operation["func"](**kwargs)
 
     source = opened[0] if opened else None
     
-    saved_result = save_datasets(result, source, name, job_id=job_id, custom_path=custom_target_path)
+    saved_result = save_datasets(result, source, full_op_name, job_id=job_id, custom_path=custom_target_path)
     return serialize(saved_result)
 
 def main():
