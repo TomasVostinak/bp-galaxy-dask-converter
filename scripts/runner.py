@@ -38,7 +38,23 @@ def save_datasets(value, source, suffix, job_id=None, custom_path=None):
             raise RuntimeError("No input dataset or custom path provided, cannot determine where to save.")
 
         if custom_path:
-            target_path = custom_path if custom_path.endswith(".zarr") else f"{custom_path}.zarr"
+            clean_name = (custom_path.strip().removesuffix(".zarr") + ".zarr")
+
+            if "/" in clean_name:
+                # for ex. "bp-galaxy/dataset.zarr"
+                target_path = clean_name
+            else:
+                # for ex. "dataset.zarr" - save in the same bucket as source dataset
+                if source and source.s3_path:
+                    bucket_dir = os.path.dirname(source.s3_path)
+                    target_path = (
+                        f"{bucket_dir}/{clean_name}"
+                        if bucket_dir
+                        else clean_name
+                    )
+                else:
+                    target_path = clean_name
+
             target = RemoteDataset(s3_path=target_path, s3=source.s3 if source else {})
         else:
             unique_suffix = f"{suffix}_{job_id}" if job_id else suffix
