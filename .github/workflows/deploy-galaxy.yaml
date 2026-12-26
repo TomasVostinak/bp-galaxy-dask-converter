@@ -38,7 +38,7 @@ jobs:
       - run: pip install --quiet pyyaml xarray s3fs
 
       - name: Generate Tool XMLs and local_tool_conf.xml
-        run: python mytools/xml_generator.py
+        run: python scripts/xml_generator.py
 
       - name: Kubeconfig from secret
         run: |
@@ -87,7 +87,7 @@ jobs:
         run: |
           WEB="$(kubectl get pods -n "$NAMESPACE" -l app.kubernetes.io/component=galaxy-web-handler \
                  --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')"
-          echo "Uploading mytools to pod $WEB"
+          echo "Uploading folders to pod $WEB"
           tar cf - mytools scripts modules | kubectl exec -i -n "$NAMESPACE" "$WEB" -c galaxy-web -- \
             tar xf - -C /galaxy/server/database/tools
           kubectl rollout restart deployment/galaxy-web deployment/galaxy-job-0 deployment/galaxy-workflow -n "$NAMESPACE"

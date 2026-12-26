@@ -50,7 +50,7 @@ jobs:
         run: pip install --quiet xarray s3fs
 
       - name: Generate Tool XMLs and local_tool_conf.xml
-        run: python mytools/xml_generator.py --module operations
+        run: python scripts/xml_generator.py --module operations
 
       - name: Kubeconfig from secrets
         run: |
@@ -81,7 +81,7 @@ jobs:
           kubectl patch configmap "$CM" -n "$NAMESPACE" --type merge \
             -p "$(python3 -c 'import json; print(json.dumps({"data": {"local_tool_conf.xml": open("local_tool_conf.xml").read()}}))')"
 
-      - name: Copy mytools to shared volume
+      - name: Copy folders to shared volume
         run: |
           WEB="$(kubectl get pods -n "$NAMESPACE" -l app.kubernetes.io/component=galaxy-web-handler \
                  --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')"
