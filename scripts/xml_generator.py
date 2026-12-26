@@ -32,6 +32,7 @@ def map_type_to_galaxy(param_name, param):
     origin = get_origin(annotation)
 
     attrs = {"name": param_name, "label": param_name.replace("_", " ").capitalize()}
+    is_dict = False
 
     if annotation == xr.Dataset:
         attrs.update({"type": "data", "format": "json"})
@@ -40,6 +41,7 @@ def map_type_to_galaxy(param_name, param):
     elif origin in (dict, Dict) or annotation in (dict, Dict):
         default_val = json.dumps(default) if default else "{}"
         attrs.update({"type": "text", "area": "true", "value": default_val})
+        is_dict = True
     elif annotation == float:
         attrs.update({"type": "float", "value": str(default if default is not None else 0.0)})
     elif annotation == int:
@@ -49,7 +51,10 @@ def map_type_to_galaxy(param_name, param):
     else:
         attrs.update({"type": "text", "value": str(default if default is not None else "")})
 
-    return ET.Element("param", attrs)
+    elem = ET.Element("param", attrs)
+    if is_dict:
+        ET.SubElement(elem, "sanitizer", sanitize="false")
+    return elem
 
 def build_configfile_content(module_name, func_name, sig, has_output_dataset):
     header_cheetah = []
