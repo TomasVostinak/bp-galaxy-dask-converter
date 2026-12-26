@@ -87,10 +87,15 @@ def build_configfile_content(module_name, func_name, sig, has_output_dataset):
             )
 
         elif origin in (dict, Dict) or param.annotation in (dict, Dict):
-            header_cheetah.append(
-                f'#set $val_{p_name} = str(${p_name}).strip().replace("\'", \'"\') if str(${p_name}).strip() else \'{{}}\'#'
+            header_cheetah.extend(
+                [
+                    f'#set $val_{p_name} = "{{}}"',
+                    f"#if str(${p_name}).strip()",
+                    f"    #set $val_{p_name} = str(${p_name}).strip().replace(\"'\", '\"')",
+                    f"#end if",
+                ]
             )
-            params_json_lines.append(f'        "{p_name}": #echo $val_{p_name}#')
+            params_json_lines.append(f'        "{p_name}": $val_{p_name}')
 
         elif param.annotation in (int, float):
             params_json_lines.append(f'        "{p_name}": ${p_name}')
