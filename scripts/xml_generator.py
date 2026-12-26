@@ -1,10 +1,9 @@
-import argparse
 import importlib
 import inspect
 import json
 from pathlib import Path
 import sys
-from typing import Dict, List, get_origin
+from typing import Dict, List, get_args, get_origin
 import xml.etree.ElementTree as ET
 from xml.dom import minidom
 import xarray as xr
@@ -18,6 +17,15 @@ from scripts.meta import REGISTERED_OPERATIONS
 OUTPUT_TOOLS_DIR = "mytools"
 LOCAL_TOOL_CONF = "local_tool_conf.xml"
 
+def is_dict_of_datasets(annotation):
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    return (
+        origin in (dict, Dict)
+        and len(args) == 2
+        and (args[1] == xr.Dataset or args[1] is xr.Dataset)
+    )
+
 def map_type_to_galaxy(param_name, param):
     annotation = param.annotation
     default = param.default if param.default is not inspect.Parameter.empty else None
@@ -27,7 +35,6 @@ def map_type_to_galaxy(param_name, param):
 
     if annotation == xr.Dataset:
         attrs.update({"type": "data", "format": "json"})
-
     elif origin in (list, List):
         attrs.update({"type": "data", "format": "json", "multiple": "true"})
     elif origin in (dict, Dict) or annotation in (dict, Dict):
@@ -51,7 +58,19 @@ def build_configfile_content(module_name, func_name, sig, has_output_dataset):
     for p_name, param in sig.parameters.items():
         origin = get_origin(param.annotation)
 
-        if param.annotation == xr.Dataset:
+        if is_dict_of_datasets(param.annotation):
+            rep_name = f"repeat_{p_name}"
+            header_cheetah.extend([
+                f"#set $entries_{p_name} = []",
+                f"#for $item in ${rep_name}",
+                f"    #silent $entries_{p_name}.append('\"' + str($item.key) + '\": {{\"__type__\": \"RemoteDataset\", \"manifest\": \"' + str($item.dataset) + '\"}}')",
+                "#end for",
+            ])
+            params_json_lines.append(
+                f'        "{p_name}": {{\n            #echo ", ".join($entries_{p_name})#\n        }}'
+            )
+
+        elif param.annotation == xr.Dataset:
             params_json_lines.append(
                 f'        "{p_name}": {{"__type__": "RemoteDataset", "manifest": "${p_name}"}}'
             )
@@ -77,9 +96,7 @@ def build_configfile_content(module_name, func_name, sig, has_output_dataset):
             params_json_lines.append(f'        "{p_name}": "${p_name}"')
 
     if has_output_dataset:
-        header_cheetah.append(
-            "#set $custom_path = str($target_s3_path) if $target_s3_path else ''#"
-        )
+        header_cheetah.append("#set $custom_path = str($target_s3_path) if $target_s3_path else ''#")
         target_path_cheetah = '"$custom_path"'
     else:
         target_path_cheetah = '""'
@@ -118,9 +135,25 @@ def generate_tool_xml(module_name, op_info):
     # subtag <inputs>
     inputs_elem = ET.SubElement(tool, "inputs")
 
+    # subtag <repeat> for dict of datasets, or <param> for other types
     for p_name, param in sig.parameters.items():
-        # append parameter <param> to inputs
-        inputs_elem.append(map_type_to_galaxy(p_name, param))
+        if is_dict_of_datasets(param.annotation):
+            repeat_elem = ET.SubElement(
+                inputs_elem,
+                "repeat",
+                name=f"repeat_{p_name}",
+                title=f"{p_name.replace('_', ' ').title()} Entry",
+                min="1",
+                default="2",
+            )
+            repeat_elem.append(
+                ET.Element("param", name="key", type="text", value="item", label="Key / Name")
+            )
+            repeat_elem.append(
+                ET.Element("param", name="dataset", type="data", format="json", label="Dataset")
+            )
+        else:
+            inputs_elem.append(map_type_to_galaxy(p_name, param))
 
     # Determine if the operation has an output dataset based on the return type
     ret_type = sig.return_annotation
