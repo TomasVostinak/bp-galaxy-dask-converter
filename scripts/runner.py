@@ -66,9 +66,6 @@ def run(config):
         )
 
     raw_name = config.get("operation")
-    if not raw_name or raw_name not in REGISTERED_OPERATIONS:
-        raise ValueError(f"Unknown or missing operation: '{raw_name}'")
-
     if raw_name.startswith(f"{module_name}_"):
         full_op_name = raw_name
     else:
