@@ -52,7 +52,7 @@ def map_type_to_galaxy(param_name, param):
     return ET.Element("param", attrs)
 
 def build_configfile_content(module_name, func_name, sig, has_output_dataset):
-    header_cheetah = ["#import ast#", "#import json#"]
+    header_cheetah = []
     params_json_lines = []
 
     for p_name, param in sig.parameters.items():
@@ -87,18 +87,9 @@ def build_configfile_content(module_name, func_name, sig, has_output_dataset):
             )
 
         elif origin in (dict, Dict) or param.annotation in (dict, Dict):
-            header_cheetah.extend([
-                f"#set $raw_{p_name} = str(${p_name}).strip()#",
-                f"#set $val_{p_name} = '{{}}'#",
-                f"#if $raw_{p_name}#",
-                f"    #try#",
-                f"        #set $parsed_{p_name} = $ast.literal_eval($raw_{p_name})#",
-                f"        #set $val_{p_name} = $json.dumps($parsed_{p_name})#",
-                f"    #except#",
-                f"        #set $val_{p_name} = '{{}}'#",
-                f"    #end try#",
-                f"#end if#",
-            ])
+            header_cheetah.append(
+                f'#set $val_{p_name} = str(${p_name}).strip().replace("\'", \'"\') if str(${p_name}).strip() else \'{{}}\'#'
+            )
             params_json_lines.append(f'        "{p_name}": #echo $val_{p_name}#')
 
         elif param.annotation in (int, float):
