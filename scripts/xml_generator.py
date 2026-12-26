@@ -76,17 +76,23 @@ def build_configfile_content(module_name, func_name, sig, has_output_dataset):
         else:
             params_json_lines.append(f'        "{p_name}": "${p_name}"')
 
+    if has_output_dataset:
+        header_cheetah.append(
+            "#set $custom_path = str($target_s3_path) if $target_s3_path else ''#"
+        )
+        target_path_cheetah = '"$custom_path"'
+    else:
+        target_path_cheetah = '""'
+
     params_body = ",\n".join(params_json_lines)
     prefix = "\n".join(header_cheetah) + ("\n" if header_cheetah else "")
-
-    target_path_cheetah = '"$target_s3_path"' if has_output_dataset else '""'
 
     config_template = (
         prefix
         + "{\n"
         + f'    "module": "{module_name}",\n'
         + f'    "operation": "{func_name}",\n'
-        + f'    "job_id": "$__job_id__",\n'
+        + '    "job_id": "$output.id",\n'
         + f'    "target_s3_path": {target_path_cheetah},\n'
         + '    "params": {\n'
         + f"{params_body}\n"
